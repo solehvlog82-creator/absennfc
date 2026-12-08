@@ -1,0 +1,335 @@
+
+<!DOCTYPE html>
+<html lang="id">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Absensi NFC Sekolah</title>
+
+<style>
+* { box-sizing: border-box; }
+
+body {
+  margin: 0;
+  padding: 20px;
+  font-family: Arial, sans-serif;
+  background: #f1f5f9;
+  color: #1e293b;
+}
+
+.container {
+  max-width: 520px;
+  margin: auto;
+}
+
+.header {
+  background: #155e75;
+  color: white;
+  padding: 24px;
+  border-radius: 14px;
+  text-align: center;
+  margin-bottom: 20px;
+}
+
+.card {
+  background: white;
+  padding: 20px;
+  border-radius: 14px;
+  margin-bottom: 18px;
+  box-shadow: 0 2px 8px #00000010;
+}
+
+h2 { font-size: 19px; margin-top: 0; }
+
+input {
+  width: 100%;
+  padding: 13px;
+  margin: 7px 0 14px;
+  border: 1px solid #cbd5e1;
+  border-radius: 8px;
+  font-size: 16px;
+}
+
+button {
+  width: 100%;
+  padding: 14px;
+  border: 0;
+  border-radius: 8px;
+  color: white;
+  background: #0891b2;
+  font-size: 16px;
+  font-weight: bold;
+  margin-top: 8px;
+  cursor: pointer;
+}
+
+button:disabled { opacity: .5; }
+
+.green { background: #15803d; }
+.orange { background: #d97706; }
+
+#hasil {
+  background: #e0f2fe;
+  padding: 14px;
+  border-radius: 8px;
+  margin-top: 12px;
+  white-space: pre-line;
+  overflow-wrap: anywhere;
+}
+
+small { color: #64748b; }
+</style>
+</head>
+
+<body>
+<div class="container">
+
+  <div class="header">
+    <h1>ABSENSI NFC</h1>
+    <p>Aplikasi Absensi Siswa Sekolah</p>
+  </div>
+
+  <div class="card">
+    <h2>1. Pendaftaran Siswa</h2>
+
+    <label>NIS</label>
+    <input id="nis" placeholder="Masukkan NIS">
+
+    <label>Nama Siswa</label>
+    <input id="nama" placeholder="Nama lengkap">
+
+    <label>Kelas</label>
+    <input id="kelas" placeholder="Contoh: 6A">
+
+    <label>Kode NFC</label>
+    <input id="kodeNfc" placeholder="Belum membaca kartu" readonly>
+
+    <button class="orange" onclick="bacaKartu('daftar')">
+      BACA KARTU NFC
+    </button>
+
+    <button class="green" onclick="daftarSiswa()">
+      SIMPAN DATA SISWA
+    </button>
+  </div>
+
+  <div class="card">
+    <h2>2. Pemindaian Absensi</h2>
+
+    <p>
+      Tempelkan kartu NFC siswa pada bagian NFC HP Android.
+    </p>
+
+    <button onclick="mulaiAbsensi()">
+      MULAI PEMINDAIAN ABSENSI
+    </button>
+
+    <button class="orange" onclick="hentikanScan()">
+      HENTIKAN PEMINDAIAN
+    </button>
+  </div>
+
+  <div class="card">
+    <h2>3. Informasi</h2>
+    <div id="hasil">Aplikasi siap digunakan.</div>
+  </div>
+
+  <small>
+    Gunakan Chrome Android dengan NFC aktif.
+    Halaman harus dibuka melalui HTTPS.
+  </small>
+
+</div>
+
+<script>
+const API_URL =
+"https://script.google.com/macros/s/AKfycbyFACcbDKViNuf51Meg9RShS_WMV9ybC1MrBOYot6o22emhMf-vxCqaDpC5xxWiiJYPzw/exec";
+
+let nfcReader = null;
+let modeScan = "";
+
+function tampil(pesan) {
+  document.getElementById("hasil").textContent = pesan;
+}
+
+// Mengirim data melalui JSONP ke Apps Script.
+function kirimData(action, data) {
+  return new Promise((resolve, reject) => {
+    const callback = "nfcCallback_" +
+      Date.now() + "_" + Math.floor(Math.random() * 10000);
+
+    const script = document.createElement("script");
+    let selesai = false;
+
+    const timer = setTimeout(() => {
+      bersihkan();
+      reject(new Error("Waktu koneksi habis. Periksa internet."));
+    }, 20000);
+
+    function bersihkan() {
+      if (selesai) return;
+      selesai = true;
+      clearTimeout(timer);
+      delete window[callback];
+      script.remove();
+    }
+
+    window[callback] = function(hasil) {
+      bersihkan();
+
+      if (hasil && hasil.berhasil) {
+        resolve(hasil);
+      } else {
+        reject(new Error(
+          hasil?.pesan || "Permintaan gagal."
+        ));
+      }
+    };
+
+    const parameter = new URLSearchParams({
+      action: action,
+      data: JSON.stringify(data),
+      callback: callback
+    });
+
+    script.onerror = function() {
+      bersihkan();
+      reject(new Error("Tidak dapat menghubungi server."));
+    };
+
+    script.src = API_URL + "?" + parameter.toString();
+    document.body.appendChild(script);
+  });
+}
+
+// Membaca teks dari kartu NFC.
+async function bacaKartu(mode) {
+  if (!("NDEFReader" in window)) {
+    tampil("Web NFC tidak didukung. Gunakan Chrome Android dan aktifkan NFC.");
+    return;
+  }
+
+  try {
+    const reader = new NDEFReader();
+    await reader.scan();
+
+    modeScan = mode;
+    nfcReader = reader;
+
+    tampil("Silakan tempelkan kartu NFC ke HP.");
+
+    reader.onreading = event => {
+      const records = event.message.records;
+      let kode = "";
+
+      for (const record of records) {
+        if (record.recordType === "text") {
+          const hasil = new TextDecoder().decode(record.data);
+          const panjangBahasa = hasil.charCodeAt(0);
+          kode = hasil.substring(1 + panjangBahasa).trim();
+          break;
+        }
+      }
+
+      if (!kode) {
+        tampil("Kartu tidak memiliki data teks NDEF.");
+        return;
+      }
+
+      if (modeScan === "daftar") {
+        document.getElementById("kodeNfc").value = kode;
+        tampil("Kartu berhasil dibaca.\nKode NFC: " + kode);
+        hentikanScan();
+      } else if (modeScan === "absensi") {
+        hentikanScan();
+        prosesAbsensi(kode);
+      }
+    };
+
+    reader.onreadingerror = () => {
+      tampil("Kartu gagal dibaca. Coba tempelkan kembali.");
+    };
+
+  } catch (error) {
+    tampil("Gagal mengaktifkan NFC: " + error.message);
+  }
+}
+
+// Menyimpan data siswa.
+async function daftarSiswa() {
+  const data = {
+    nis: document.getElementById("nis").value.trim(),
+    nama: document.getElementById("nama").value.trim(),
+    kelas: document.getElementById("kelas").value.trim(),
+    kodeNfc: document.getElementById("kodeNfc").value.trim()
+  };
+
+  if (!data.nis || !data.nama || !data.kelas || !data.kodeNfc) {
+    tampil("Lengkapi semua data dan baca kartu NFC terlebih dahulu.");
+    return;
+  }
+
+  tampil("Sedang menyimpan data siswa...");
+
+  try {
+    const hasil = await kirimData("simpanSiswa", data);
+
+    tampil(
+      "PENDAFTARAN BERHASIL\n\n" +
+      "NIS: " + hasil.nis +
+      "\nNama: " + hasil.nama +
+      "\nKelas: " + hasil.kelas
+    );
+
+    document.getElementById("nis").value = "";
+    document.getElementById("nama").value = "";
+    document.getElementById("kelas").value = "";
+    document.getElementById("kodeNfc").value = "";
+
+  } catch (error) {
+    tampil("GAGAL MENDAFTARKAN SISWA\n" + error.message);
+  }
+}
+
+// Memulai pemindaian absensi.
+async function mulaiAbsensi() {
+  await bacaKartu("absensi");
+}
+
+// Mengirim hasil pemindaian ke database.
+async function prosesAbsensi(kodeNfc) {
+  tampil("Kartu terbaca.\nSedang mencatat absensi...");
+
+  try {
+    const hasil = await kirimData("simpanAbsensi", {
+      kodeNfc: kodeNfc
+    });
+
+    tampil(
+      "ABSENSI BERHASIL!\n\n" +
+      "Nama: " + hasil.nama +
+      "\nNIS: " + hasil.nis +
+      "\nKelas: " + hasil.kelas +
+      "\nTanggal: " + hasil.tanggal +
+      "\nJam: " + hasil.jam
+    );
+
+  } catch (error) {
+    tampil("ABSENSI GAGAL\n" + error.message);
+  }
+}
+
+// Menghentikan pembacaan NFC.
+function hentikanScan() {
+  if (nfcReader) {
+    nfcReader.onreading = null;
+    nfcReader.onreadingerror = null;
+    nfcReader = null;
+  }
+
+  modeScan = "";
+}
+</script>
+
+</body>
+</html>
